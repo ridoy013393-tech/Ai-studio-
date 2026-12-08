@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Nexora AI user profile, preferences, and real usage counters",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "preferredTheme": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "preferredLanguage": { "type": "string", "enum": ["EN", "BN"] },
+        "defaultModelId": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "totalRequests": { "type": "integer" },
+        "totalEstimatedTokens": { "type": "integer" },
+        "totalErrors": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "preferredTheme", "preferredLanguage", "defaultModelId", "notificationsEnabled", "totalRequests", "totalEstimatedTokens", "totalErrors", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "AI Chat conversation metadata",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "modelId": { "type": "string" },
+        "providerName": { "type": "string" },
+        "language": { "type": "string", "enum": ["EN", "BN"] },
+        "lastMessagePreview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "modelId", "providerName", "language", "lastMessagePreview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message within a conversation",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "model", "system"] },
+        "content": { "type": "string" },
+        "modelId": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentMime": { "type": "string" },
+        "estimatedTokens": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "content", "estimatedTokens", "createdAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Software project created in Coding Studio, Autonomous Engineer, Android/Website/Desktop Builders",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "projectType": { "type": "string", "enum": ["CODING_STUDIO", "ANDROID_APP", "WEBSITE", "DESKTOP_APP", "AUTONOMOUS_AGENT"] },
+        "framework": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "BUILDING", "COMPLETED", "ARCHIVED"] },
+        "fileCount": { "type": "integer" },
+        "readmeContent": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "projectType", "framework", "status", "fileCount", "createdAt", "updatedAt"]
+    },
+    "ProjectFile": {
+      "title": "ProjectFile",
+      "description": "Source file inside a project",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "language": { "type": "string" },
+        "content": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["path", "language", "content", "sizeBytes", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification entry inside More -> Notifications",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string", "enum": ["SYSTEM", "BUILD", "AI_AGENT", "SECURITY", "RESEARCH"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "read", "createdAt"]
+    },
+    "UsageRecord": {
+      "title": "UsageRecord",
+      "description": "Real AI inference and module usage telemetry",
+      "type": "object",
+      "properties": {
+        "module": { "type": "string" },
+        "provider": { "type": "string" },
+        "modelId": { "type": "string" },
+        "estimatedInputTokens": { "type": "integer" },
+        "estimatedOutputTokens": { "type": "integer" },
+        "success": { "type": "boolean" },
+        "errorMessage": { "type": "string" },
+        "latencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["module", "provider", "modelId", "estimatedInputTokens", "estimatedOutputTokens", "success", "latencyMs", "createdAt"]
+    },
+    "GeneratedImageRecord": {
+      "title": "GeneratedImageRecord",
+      "description": "History metadata for images generated by Imagen / Nano Banana",
+      "type": "object",
+      "properties": {
+        "prompt": { "type": "string" },
+        "style": { "type": "string" },
+        "aspectRatio": { "type": "string" },
+        "modelId": { "type": "string" },
+        "localFileName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["prompt", "style", "aspectRatio", "modelId", "createdAt"]
+    },
+    "ResearchReport": {
+      "title": "ResearchReport",
+      "description": "Saved AI Research or Document AI output",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "query": { "type": "string" },
+        "summary": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["RESEARCH", "DOCUMENT_AI"] },
+        "sources": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "query", "summary", "sourceType", "sources", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, settings, and usage aggregates"
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User AI chat conversations"
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user conversation"
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "User software projects"
+    },
+    "/users/{userId}/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ProjectFile" },
+      "description": "Files belonging to a user project"
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User notifications"
+    },
+    "/users/{userId}/usageRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/UsageRecord" },
+      "description": "User AI usage records"
+    },
+    "/users/{userId}/generatedImages/{imageId}": {
+      "schema": { "$ref": "#/entities/GeneratedImageRecord" },
+      "description": "User image generation history"
+    },
+    "/users/{userId}/researchReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "User AI research and document analysis reports"
+    }
+  }
+}

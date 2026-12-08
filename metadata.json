@@ -1,0 +1,6 @@
+{
+  "name": "Nexora AI",
+  "description": "All-in-one AI platform featuring AI Chat, Coding Studio, Autonomous Engineer, App Builders, Document AI, Research, Voice Assistant, and Image Generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

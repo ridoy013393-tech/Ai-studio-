@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything unless explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() <= 120 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.preferredTheme in ['DARK', 'LIGHT', 'SYSTEM'] &&
+             data.preferredLanguage in ['EN', 'BN'] &&
+             data.defaultModelId is string && data.defaultModelId.size() >= 1 && data.defaultModelId.size() <= 80 &&
+             data.notificationsEnabled is bool &&
+             data.totalRequests is int && data.totalRequests >= 0 &&
+             data.totalEstimatedTokens is int && data.totalEstimatedTokens >= 0 &&
+             data.totalErrors is int && data.totalErrors >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidConversation(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 80 &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 60 &&
+             data.language in ['EN', 'BN'] &&
+             data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300 &&
+             data.messageCount is int && data.messageCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.role in ['user', 'model', 'system'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 30000 &&
+             (!('modelId' in data) || (data.modelId is string && data.modelId.size() <= 80)) &&
+             (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 200)) &&
+             (!('attachmentMime' in data) || (data.attachmentMime is string && data.attachmentMime.size() <= 100)) &&
+             data.estimatedTokens is int && data.estimatedTokens >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidProject(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.projectType in ['CODING_STUDIO', 'ANDROID_APP', 'WEBSITE', 'DESKTOP_APP', 'AUTONOMOUS_AGENT'] &&
+             data.framework is string && data.framework.size() >= 1 && data.framework.size() <= 60 &&
+             data.status in ['ACTIVE', 'BUILDING', 'COMPLETED', 'ARCHIVED'] &&
+             data.fileCount is int && data.fileCount >= 0 &&
+             (!('readmeContent' in data) || (data.readmeContent is string && data.readmeContent.size() <= 15000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProjectFile(data) {
+      return data.path is string && data.path.size() >= 1 && data.path.size() <= 240 &&
+             data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+             data.content is string && data.content.size() <= 60000 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppNotification(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+             data.category in ['SYSTEM', 'BUILD', 'AI_AGENT', 'SECURITY', 'RESEARCH'] &&
+             data.read is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUsageRecord(data) {
+      return data.module is string && data.module.size() >= 1 && data.module.size() <= 60 &&
+             data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 60 &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 80 &&
+             data.estimatedInputTokens is int && data.estimatedInputTokens >= 0 &&
+             data.estimatedOutputTokens is int && data.estimatedOutputTokens >= 0 &&
+             data.success is bool &&
+             (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 300)) &&
+             data.latencyMs is int && data.latencyMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidGeneratedImage(data) {
+      return data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1000 &&
+             data.style is string && data.style.size() >= 1 && data.style.size() <= 60 &&
+             data.aspectRatio is string && data.aspectRatio.size() >= 1 && data.aspectRatio.size() <= 20 &&
+             data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 80 &&
+             (!('localFileName' in data) || (data.localFileName is string && data.localFileName.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidResearchReport(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.query is string && data.query.size() >= 1 && data.query.size() <= 500 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 30000 &&
+             data.sourceType in ['RESEARCH', 'DOCUMENT_AI'] &&
+             data.sources is list && data.sources.size() <= 20 &&
+             (data.sources.size() == 0 || data.sources[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'preferredTheme', 'preferredLanguage', 'defaultModelId', 'notificationsEnabled', 'totalRequests', 'totalEstimatedTokens', 'totalErrors', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'preferredTheme', 'preferredLanguage', 'defaultModelId', 'notificationsEnabled', 'totalRequests', 'totalEstimatedTokens', 'totalErrors', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'preferredTheme', 'preferredLanguage', 'defaultModelId', 'notificationsEnabled', 'totalRequests', 'totalEstimatedTokens', 'totalErrors', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().keys().hasAll(['title', 'modelId', 'providerName', 'language', 'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'modelId', 'providerName', 'language', 'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt']) &&
+                         isValidConversation(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         isValidConversation(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'providerName', 'language', 'lastMessagePreview', 'messageCount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(conversationId);
+          allow create: if isOwner(userId) &&
+                           isValidId(conversationId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['role', 'content', 'estimatedTokens', 'createdAt']) &&
+                           incoming().keys().hasOnly(['role', 'content', 'modelId', 'attachmentName', 'attachmentMime', 'estimatedTokens', 'createdAt']) &&
+                           isValidChatMessage(incoming());
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+        }
+      }
+
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll(['name', 'description', 'projectType', 'framework', 'status', 'fileCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'description', 'projectType', 'framework', 'status', 'fileCount', 'readmeContent', 'createdAt', 'updatedAt']) &&
+                         isValidProject(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidProject(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'framework', 'status', 'fileCount', 'readmeContent', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(projectId);
+
+        match /files/{fileId} {
+          allow get: if isOwner(userId) && isValidId(projectId) && isValidId(fileId);
+          allow list: if isOwner(userId) && isValidId(projectId);
+          allow create: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(fileId) &&
+                           incoming().keys().hasAll(['path', 'language', 'content', 'sizeBytes', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['path', 'language', 'content', 'sizeBytes', 'createdAt', 'updatedAt']) &&
+                           isValidProjectFile(incoming());
+          allow update: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(fileId) &&
+                           isValidProjectFile(incoming()) &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['path', 'language', 'content', 'sizeBytes', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(projectId) && isValidId(fileId);
+        }
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         incoming().keys().hasAll(['title', 'body', 'category', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['title', 'body', 'category', 'read', 'createdAt']) &&
+                         isValidAppNotification(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidAppNotification(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+
+      match /usageRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().keys().hasAll(['module', 'provider', 'modelId', 'estimatedInputTokens', 'estimatedOutputTokens', 'success', 'latencyMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['module', 'provider', 'modelId', 'estimatedInputTokens', 'estimatedOutputTokens', 'success', 'errorMessage', 'latencyMs', 'createdAt']) &&
+                         isValidUsageRecord(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      match /generatedImages/{imageId} {
+        allow get: if isOwner(userId) && isValidId(imageId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(imageId) &&
+                         incoming().keys().hasAll(['prompt', 'style', 'aspectRatio', 'modelId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['prompt', 'style', 'aspectRatio', 'modelId', 'localFileName', 'createdAt']) &&
+                         isValidGeneratedImage(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(imageId);
+      }
+
+      match /researchReports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         incoming().keys().hasAll(['title', 'query', 'summary', 'sourceType', 'sources', 'createdAt']) &&
+                         incoming().keys().hasOnly(['title', 'query', 'summary', 'sourceType', 'sources', 'createdAt']) &&
+                         isValidResearchReport(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+    }
+  }
+}
