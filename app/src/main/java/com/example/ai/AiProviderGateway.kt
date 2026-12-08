@@ -91,12 +91,36 @@ class AiProviderGateway(
     }
 
     fun getAvailableModels(config: CustomProviderConfig): List<AiModelDescriptor> {
-        return listOf(
+        val openRouterReady = config.openRouterApiKey.isNotBlank() && config.openRouterVerified
+        val configuredOrDefaultOr = config.openRouterModelId.ifBlank { "google/gemini-2.5-flash" }
+        val openRouterPresets = linkedMapOf(
+            configuredOrDefaultOr to "Active OpenRouter model using your OpenRouter token.",
+            "google/gemini-2.5-flash" to "Fast multimodal-grade Gemini via OpenRouter.",
+            "deepseek/deepseek-chat-v3-0324:free" to "Free DeepSeek V3 coding & reasoning via OpenRouter.",
+            "meta-llama/llama-3.3-70b-instruct:free" to "Free Llama 3.3 70B general assistant via OpenRouter.",
+            "openai/gpt-4o-mini" to "Low-cost OpenAI GPT-4o Mini via OpenRouter.",
+            "anthropic/claude-3.5-sonnet" to "Anthropic Claude 3.5 Sonnet for coding & architecture."
+        )
+
+        val openRouterModels = openRouterPresets.map { (id, desc) ->
+            AiModelDescriptor(
+                id = id,
+                displayName = id.substringAfter('/').replace('-', ' ')
+                    .replaceFirstChar { it.uppercase() } + " (OpenRouter)",
+                providerType = ProviderType.OPENROUTER,
+                description = desc,
+                supportsVision = false,
+                requiresBillingOrKey = !id.endsWith(":free"),
+                verifiedAvailable = openRouterReady
+            )
+        }
+
+        val geminiModels = listOf(
             AiModelDescriptor(
                 id = "gemini-4-hydrogen",
                 displayName = "Gemini 4 Hydrogen",
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
-                description = "Default flagship model for chat, coding, multimodal vision, and structured JSON via Firebase AI Logic.",
+                description = "Default Firebase AI Logic model for chat, coding, vision & structured JSON.",
                 supportsVision = true,
                 verifiedAvailable = true
             ),
@@ -104,7 +128,7 @@ class AiProviderGateway(
                 id = "gemini-3.5-flash-lite",
                 displayName = "Gemini 3.5 Flash-Lite",
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
-                description = "Ultra-low latency model for rapid interactive workflows and automatic transient failover.",
+                description = "Ultra-low latency model and automatic transient failover.",
                 supportsVision = true,
                 verifiedAvailable = true
             ),
@@ -120,7 +144,7 @@ class AiProviderGateway(
                 id = "gemini-4-argon",
                 displayName = "Gemini 4 Argon",
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
-                description = "Deep STEM, architecture, and complex coding reasoning model (requires Firebase Blaze plan).",
+                description = "Deep STEM & architecture reasoning model (requires Firebase Blaze plan).",
                 supportsVision = true,
                 requiresBillingOrKey = true,
                 verifiedAvailable = true
@@ -129,7 +153,7 @@ class AiProviderGateway(
                 id = "gemini-nano-banana-2.1",
                 displayName = "Nano Banana 2.1 (Image)",
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
-                description = "Native Gemini image generation & editing model (requires Firebase Blaze plan).",
+                description = "Native Gemini image generation & editing (requires Firebase Blaze plan).",
                 supportsVision = true,
                 supportsImageGen = true,
                 requiresBillingOrKey = true,
@@ -139,21 +163,14 @@ class AiProviderGateway(
                 id = config.openAiModelId.ifBlank { "gpt-4o-mini" },
                 displayName = "OpenAI-Compatible (${config.openAiModelId.ifBlank { "unconfigured" }})",
                 providerType = ProviderType.OPENAI_COMPATIBLE,
-                description = "Custom OpenAI-compatible endpoint: ${config.openAiBaseUrl}",
+                description = "Custom endpoint: ${config.openAiBaseUrl}",
                 supportsVision = false,
                 requiresBillingOrKey = true,
                 verifiedAvailable = config.openAiVerified && config.openAiApiKey.isNotBlank()
-            ),
-            AiModelDescriptor(
-                id = config.openRouterModelId.ifBlank { "google/gemini-2.5-flash" },
-                displayName = "OpenRouter (${config.openRouterModelId.ifBlank { "unconfigured" }})",
-                providerType = ProviderType.OPENROUTER,
-                description = "OpenRouter unified gateway using your personal API key.",
-                supportsVision = false,
-                requiresBillingOrKey = true,
-                verifiedAvailable = config.openRouterVerified && config.openRouterApiKey.isNotBlank()
             )
         )
+
+        return openRouterModels + geminiModels
     }
 
     private fun createGeminiModel(
@@ -258,15 +275,16 @@ class AiProviderGateway(
                     if (config.openRouterApiKey.isBlank()) {
                         throw IllegalStateException("OpenRouter selected, but API key is not configured. Configure it in Model Selection.")
                     }
+                    val orModel = if ('/' in activeModelId) activeModelId else config.openRouterModelId.ifBlank { "google/gemini-2.5-flash" }
                     streamOpenAiCompatible(
                         baseUrl = "https://openrouter.ai/api/v1",
                         apiKey = config.openRouterApiKey,
-                        modelId = config.openRouterModelId,
+                        modelId = orModel,
                         systemInstruction = systemInstruction,
                         history = history,
                         prompt = prompt
                     ) { delta, acc ->
-                        emit(AiStreamChunk(delta, acc, config.openRouterModelId))
+                        emit(AiStreamChunk(delta, acc, orModel))
                     }
                 }
                 ProviderType.FIREBASE_AI_LOGIC -> {
@@ -353,6 +371,37 @@ class AiProviderGateway(
     ): String = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         val estIn = (prompt.length / 4L).coerceAtLeast(1L)
+        val config = preferencesManager.providerConfigFlow.first()
+        val activeModelId = preferencesManager.activeModelIdFlow.first()
+
+        if (config.providerType == ProviderType.OPENROUTER && config.openRouterApiKey.isNotBlank()) {
+            val orModel = if ('/' in activeModelId) activeModelId else config.openRouterModelId.ifBlank { "google/gemini-2.5-flash" }
+            try {
+                val json = requestOpenAiCompatibleJson(
+                    baseUrl = "https://openrouter.ai/api/v1",
+                    apiKey = config.openRouterApiKey,
+                    modelId = orModel,
+                    systemInstruction = (systemInstruction.orEmpty() + "\nReturn ONLY valid JSON matching the requested schema. No markdown fences.").trim(),
+                    prompt = prompt,
+                    maxTokens = maxTokens
+                )
+                repository.recordUsage(
+                    module = module,
+                    provider = ProviderType.OPENROUTER.label,
+                    modelId = orModel,
+                    estimatedInputTokens = estIn,
+                    estimatedOutputTokens = (json.length / 4L).coerceAtLeast(1L),
+                    success = true,
+                    latencyMs = System.currentTimeMillis() - startMs
+                )
+                return@withContext json
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "OpenRouter structured JSON failed ($orModel), falling back to Gemini AI Logic", e)
+            }
+        }
+
         fun buildJsonModel(name: String, level: ThinkingLevel) = Firebase.ai.generativeModel(
             modelName = name,
             generationConfig = generationConfig {
@@ -518,6 +567,8 @@ class AiProviderGateway(
             .url("$cleanBase/chat/completions")
             .addHeader("Authorization", "Bearer ${apiKey.trim()}")
             .addHeader("Content-Type", "application/json")
+            .addHeader("HTTP-Referer", "https://nexora-ai.app")
+            .addHeader("X-Title", "Nexora AI")
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
@@ -536,12 +587,14 @@ class AiProviderGateway(
                     val data = line.removePrefix("data:").trim()
                     if (data == "[DONE]") break
                     if (data.isBlank()) continue
-                    val obj = JSONObject(data)
-                    val delta = obj.optJSONArray("choices")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("delta")
-                        ?.optString("content", "")
-                        .orEmpty()
+                    val delta = runCatching {
+                        val obj = JSONObject(data)
+                        obj.optJSONArray("choices")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("delta")
+                            ?.optString("content", "")
+                            .orEmpty()
+                    }.getOrDefault("")
                     if (delta.isNotEmpty()) {
                         accumulated.append(delta)
                         onChunk(delta, accumulated.toString())
@@ -550,5 +603,54 @@ class AiProviderGateway(
             }
         }
         return accumulated.toString()
+    }
+
+    private fun requestOpenAiCompatibleJson(
+        baseUrl: String,
+        apiKey: String,
+        modelId: String,
+        systemInstruction: String,
+        prompt: String,
+        maxTokens: Int
+    ): String {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val messagesJson = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", systemInstruction))
+            .put(JSONObject().put("role", "user").put("content", prompt))
+
+        val bodyJson = JSONObject()
+            .put("model", modelId)
+            .put("messages", messagesJson)
+            .put("max_tokens", maxTokens)
+            .put("response_format", JSONObject().put("type", "json_object"))
+
+        val request = Request.Builder()
+            .url("$cleanBase/chat/completions")
+            .addHeader("Authorization", "Bearer ${apiKey.trim()}")
+            .addHeader("Content-Type", "application/json")
+            .addHeader("HTTP-Referer", "https://nexora-ai.app")
+            .addHeader("X-Title", "Nexora AI")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Provider returned HTTP ${response.code}: ${raw.take(300)}")
+            }
+            val content = JSONObject(raw)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content", "")
+                .orEmpty()
+                .trim()
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            if (content.isBlank()) throw IllegalStateException("Empty JSON response from provider")
+            return content
+        }
     }
 }

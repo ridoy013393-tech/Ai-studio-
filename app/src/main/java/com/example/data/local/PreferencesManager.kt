@@ -53,13 +53,20 @@ class PreferencesManager(context: Context) {
     }
 
     val activeModelIdFlow: Flow<String> = dataStore.data.map { prefs ->
-        prefs[Keys.ACTIVE_MODEL_ID] ?: "gemini-4-hydrogen"
+        val savedModel = prefs[Keys.ACTIVE_MODEL_ID]
+        if (!savedModel.isNullOrBlank()) {
+            savedModel
+        } else {
+            val hasOpenRouter = !prefs[Keys.OPENROUTER_API_KEY].isNullOrBlank() || secretOpenRouterKey().isNotBlank()
+            if (hasOpenRouter) {
+                prefs[Keys.OPENROUTER_MODEL_ID] ?: "google/gemini-2.5-flash"
+            } else {
+                "gemini-4-hydrogen"
+            }
+        }
     }
 
     val providerConfigFlow: Flow<CustomProviderConfig> = dataStore.data.map { prefs ->
-        val rawProvider = prefs[Keys.ACTIVE_PROVIDER] ?: ProviderType.FIREBASE_AI_LOGIC.name
-        val provider = enumValues<ProviderType>().firstOrNull { it.name == rawProvider }
-            ?: ProviderType.FIREBASE_AI_LOGIC
         val storedOpenRouterKey = prefs[Keys.OPENROUTER_API_KEY].orEmpty().trim()
         val secretFallbackKey = secretOpenRouterKey()
         val effectiveOpenRouterKey = storedOpenRouterKey.ifBlank { secretFallbackKey }
@@ -68,6 +75,10 @@ class PreferencesManager(context: Context) {
             secretFallbackKey.isNotBlank() -> prefs[Keys.OPENROUTER_VERIFIED] ?: true
             else -> false
         }
+        val rawProvider = prefs[Keys.ACTIVE_PROVIDER]
+        val provider = enumValues<ProviderType>().firstOrNull { it.name == rawProvider }
+            ?: if (effectiveOpenRouterKey.isNotBlank()) ProviderType.OPENROUTER else ProviderType.FIREBASE_AI_LOGIC
+
         CustomProviderConfig(
             providerType = provider,
             openAiBaseUrl = prefs[Keys.OPENAI_BASE_URL] ?: "https://api.openai.com/v1",

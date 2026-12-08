@@ -1,14 +1,13 @@
 package com.example.ui.navigation
 
 object NexoraRoutes {
-    // Bottom Navigation (Exactly 5 items)
+    // Primary Workspace Screens
     const val HOME = "home"
     const val PROJECTS = "projects"
     const val CREATE = "create"
     const val PROFILE = "profile"
-    const val MORE = "more"
 
-    // More Menu & Workspace Modules
+    // Side Drawer & Workspace Modules
     const val NOTIFICATIONS = "notifications"
     const val AI_CHAT = "ai_chat"
     const val CODING_STUDIO = "coding_studio"

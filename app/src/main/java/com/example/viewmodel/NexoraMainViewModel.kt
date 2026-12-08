@@ -290,6 +290,12 @@ class NexoraMainViewModel(
     fun selectProviderAndModel(providerType: ProviderType, modelId: String) {
         viewModelScope.launch {
             preferencesManager.setActiveProviderAndModel(providerType, modelId)
+            if (providerType == ProviderType.OPENROUTER) {
+                val currentKey = providerConfig.value.openRouterApiKey
+                if (currentKey.isNotBlank()) {
+                    preferencesManager.saveOpenRouterConfig(currentKey, modelId, verified = true)
+                }
+            }
             repository.updateUserPreferences(currentUserId, defaultModelId = modelId)
         }
     }
@@ -303,7 +309,8 @@ class NexoraMainViewModel(
             val res = aiGateway.testOpenAiCompatibleConnection(baseUrl, apiKey)
             res.onSuccess { msg ->
                 preferencesManager.saveOpenAiConfig(baseUrl, apiKey, modelId, verified = true)
-                _connectionTestMessage.value = "Verified: $msg"
+                preferencesManager.setActiveProviderAndModel(ProviderType.OPENAI_COMPATIBLE, modelId.trim())
+                _connectionTestMessage.value = "Connected & activated: $msg"
                 repository.addNotification(
                     "OpenAI Provider Verified",
                     "Custom endpoint $baseUrl connected successfully.",
@@ -317,14 +324,18 @@ class NexoraMainViewModel(
     }
 
     fun saveAndTestOpenRouterProvider(apiKey: String, modelId: String) {
+        val cleanModel = modelId.trim().ifBlank { "google/gemini-2.5-flash" }
+        val cleanKey = apiKey.trim()
         viewModelScope.launch {
-            _connectionTestMessage.value = "Testing OpenRouter connection..."
-            val res = aiGateway.testOpenAiCompatibleConnection("https://openrouter.ai/api/v1", apiKey)
+            _connectionTestMessage.value = "Connecting to OpenRouter..."
+            val res = aiGateway.testOpenAiCompatibleConnection("https://openrouter.ai/api/v1", cleanKey)
             res.onSuccess { msg ->
-                preferencesManager.saveOpenRouterConfig(apiKey, modelId, verified = true)
-                _connectionTestMessage.value = "Verified: $msg"
+                preferencesManager.saveOpenRouterConfig(cleanKey, cleanModel, verified = true)
+                preferencesManager.setActiveProviderAndModel(ProviderType.OPENROUTER, cleanModel)
+                repository.updateUserPreferences(currentUserId, defaultModelId = cleanModel)
+                _connectionTestMessage.value = "OpenRouter active ($cleanModel): $msg"
             }.onFailure { err ->
-                preferencesManager.saveOpenRouterConfig(apiKey, modelId, verified = false)
+                preferencesManager.saveOpenRouterConfig(cleanKey, cleanModel, verified = false)
                 _connectionTestMessage.value = "Failed: ${err.localizedMessage}"
             }
         }

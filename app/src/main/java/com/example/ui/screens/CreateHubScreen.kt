@@ -118,14 +118,6 @@ fun CreateHubScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Text(text = strings.navCreate, style = MaterialTheme.typography.headlineMedium)
-            Text(
-                text = "Launch the Autonomous AI Software Engineer or specialized Nexora builders.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
 
         // Autonomous AI Software Engineer Card
         item {
@@ -268,35 +260,6 @@ fun CreateHubScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Specialized Builders Shortcut Grid
-        item {
-            Text("Specialized Builders & Studios", style = MaterialTheme.typography.titleLarge)
-        }
-
-        val builders = listOf(
-            Triple(strings.androidBuilder, "Generate Android apps & open in Studio", NexoraRoutes.ANDROID_BUILDER to Icons.Rounded.Android),
-            Triple(strings.websiteBuilder, "Responsive Web + Live HTML Preview", NexoraRoutes.WEBSITE_BUILDER to Icons.Rounded.Language),
-            Triple(strings.desktopBuilder, "Electron, Python, .NET & Tauri projects", NexoraRoutes.DESKTOP_BUILDER to Icons.Rounded.DesktopWindows),
-            Triple(strings.codingStudio, "Multi-tab IDE, Templates & AI Review", NexoraRoutes.CODING_STUDIO to Icons.Rounded.Code),
-            Triple(strings.aiChat, "Start a fresh AI conversation", NexoraRoutes.AI_CHAT to Icons.AutoMirrored.Rounded.Chat),
-            Triple(strings.imageGenerator, "Generate visuals with Nano Banana", NexoraRoutes.IMAGE_GENERATOR to Icons.Rounded.Image)
-        )
-
-        items(builders) { (title, subtitle, routeIcon) ->
-            NexoraGlassCard(
-                modifier = Modifier.clickable { onNavigate(routeIcon.first) }
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(routeIcon.second, contentDescription = null, tint = NexoraBlue, modifier = Modifier.size(28.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

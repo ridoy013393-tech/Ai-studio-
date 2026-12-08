@@ -108,15 +108,11 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text(text = strings.navProfile, style = MaterialTheme.typography.headlineMedium)
-        }
-
-        item {
             NexoraGlassCard(accentBorder = true) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!profile?.photoUrl.isNullOrBlank()) {
                         AsyncImage(
-                            model = profile?.photoUrl,
+                            model = profile.photoUrl,
                             contentDescription = "Profile photo",
                             modifier = Modifier
                                 .size(64.dp)
@@ -168,35 +164,6 @@ fun ProfileScreen(
                     accent = NexoraViolet,
                     modifier = Modifier.weight(1f)
                 )
-            }
-        }
-
-        item {
-            NexoraGlassCard {
-                Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = themeMode == mode,
-                            onClick = { onSetTheme(mode) },
-                            label = { Text(mode.name) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(strings.languageLabel, style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppLanguage.entries.forEach { lang ->
-                        FilterChip(
-                            selected = language == lang,
-                            onClick = { onSetLanguage(lang) },
-                            label = { Text(lang.displayName) }
-                        )
-                    }
-                }
             }
         }
 
