@@ -23,19 +23,24 @@ NEXORA AI is a Kotlin & Jetpack Compose Android application built around a modul
 ## Local Setup & Build Instructions
 
 1. Ensure `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml` are present (provisioned by AI Studio Firebase setup).
-2. Build a Debug APK locally:
+2. If building from a fresh GitHub clone where `debug.keystore` is not present yet, restore it from `debug.keystore.base64` (keeps the Firebase-registered debug SHA-1):
    ```bash
-   ./gradlew assembleDebug
+   base64 -d debug.keystore.base64 > debug.keystore
    ```
-3. Build a Release AAB (requires upload keystore credentials):
+3. Build a Debug APK locally (or let `.github/workflows/build-apk.yml` build it automatically on GitHub Actions):
+   ```bash
+   chmod +x gradlew
+   ./gradlew :app:assembleDebug
+   ```
+4. Build a Release AAB (requires upload keystore credentials):
    ```bash
    ./gradlew bundleRelease
    ```
-4. Run Firestore Security Rules tests against the local emulator:
+5. Run Firestore Security Rules tests against the local emulator:
    ```bash
    FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
    ```
-5. Run local JVM unit tests:
+6. Run local JVM unit tests:
    ```bash
    ./gradlew :app:testDebugUnitTest
    ```
