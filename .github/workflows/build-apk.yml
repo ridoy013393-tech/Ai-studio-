@@ -27,8 +27,12 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Restore or Generate Debug Keystore
+      - name: Verify Project Resources & Restore Debug Keystore
         run: |
+          echo "Checking key files..."
+          ls -lh app/google-services.json 2>&1 || echo "WARNING: app/google-services.json missing"
+          ls -lh app/src/main/res/drawable/ 2>&1 || true
+          ls -lh app/src/main/res/font/ 2>&1 || true
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -52,9 +56,17 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
+          GRADLE_ARGS=(
+            :app:assembleDebug
+            --no-daemon
+            --console=plain
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            "-Dorg.gradle.workers.max=2"
+          )
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log || EXIT_CODE=$?
           else
             GRADLE_VER=""
             if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
@@ -63,8 +75,23 @@ jobs:
             GRADLE_VER="${GRADLE_VER:-9.3.1}"
             curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o /tmp/gradle.zip
             unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
-            "/tmp/gradle-dist/gradle-${GRADLE_VER}/bin/gradle" :app:assembleDebug --no-daemon --stacktrace
+            "/tmp/gradle-dist/gradle-${GRADLE_VER}/bin/gradle" "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log || EXIT_CODE=$?
           fi
+
+          if [ "${EXIT_CODE:-0}" -ne 0 ]; then
+            echo "================ ROOT CAUSE SUMMARY ================"
+            grep -nE "FAILURE:|What went wrong:|Caused by:|Execution failed for task|AAPT:|error:|Exception" /tmp/gradle-build.log | head -n 40 || tail -n 60 /tmp/gradle-build.log
+            echo "===================================================="
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Upload Build Failure Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: /tmp/gradle-build.log
+          if-no-files-found: ignore
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
