@@ -257,5 +257,41 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(reportId);
       }
     }
+
+    function isAppAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        exists(/databases/$(database)/documents/appAdmins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAppRelease(data) {
+      return data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
+             data.versionCode is int && data.versionCode >= 1 &&
+             data.minimumSupportedVersionCode is int && data.minimumSupportedVersionCode >= 1 &&
+             data.mandatory is bool &&
+             data.releaseDate is string && data.releaseDate.size() <= 40 &&
+             data.description is string && data.description.size() <= 1000 &&
+             data.releaseNotes is list && data.releaseNotes.size() <= 25 &&
+             data.downloadUrl is string && data.downloadUrl.size() <= 500 &&
+             data.sha256 is string && data.sha256.size() <= 128 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.expectedPackageName is string && data.expectedPackageName.size() <= 120 &&
+             data.expectedSigningSha256 is string && data.expectedSigningSha256.size() <= 128 &&
+             data.enabled is bool &&
+             data.playStoreUrl is string && data.playStoreUrl.size() <= 500;
+    }
+
+    match /appAdmins/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /appReleases/{releaseId} {
+      allow get: if isSignedIn() && isValidId(releaseId);
+      allow list: if false;
+      allow create, update: if isAppAdmin() && isValidId(releaseId) && isValidAppRelease(incoming());
+      allow delete: if isAppAdmin() && isValidId(releaseId);
+    }
   }
 }

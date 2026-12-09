@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -55,12 +54,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AiModelDescriptor
-import com.example.data.model.AppLanguage
 import com.example.data.model.AppNotification
 import com.example.data.model.CustomProviderConfig
 import com.example.data.model.Project
 import com.example.data.model.ProviderType
-import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
 import com.example.data.model.UsageRecord
 import com.example.data.model.UserProfile
@@ -185,7 +182,7 @@ fun ModelSelectionScreen(
     var openAiModel by remember(providerConfig.openAiModelId) { mutableStateOf(providerConfig.openAiModelId) }
     var showOpenAiAdvanced by remember { mutableStateOf(false) }
 
-    var openRouterKey by remember(providerConfig.openRouterApiKey) { mutableStateOf(providerConfig.openRouterApiKey) }
+    var openRouterKey by remember(providerConfig.openRouterManagedBySecret) { mutableStateOf("") }
     var openRouterModel by remember(providerConfig.openRouterModelId) { mutableStateOf(providerConfig.openRouterModelId) }
     var showOpenRouterKey by remember { mutableStateOf(false) }
 
@@ -263,16 +260,28 @@ fun ModelSelectionScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Paste your OpenRouter token once to power Chat, Coding Studio, Builders & Research.",
+                        text = if (providerConfig.openRouterManagedBySecret) {
+                            "Configured securely via build environment secret (hidden from UI)."
+                        } else {
+                            "Paste a personal OpenRouter token optionally, or set OPENROUTER_API_KEY in AI Studio / GitHub Secrets."
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (providerConfig.openRouterManagedBySecret) NexoraEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = openRouterKey,
                         onValueChange = { openRouterKey = it },
-                        label = { Text("OpenRouter Token (sk-or-v1-...)") },
+                        label = {
+                            Text(
+                                if (providerConfig.openRouterApiKey.isNotBlank()) {
+                                    "Override Hidden Token (optional)"
+                                } else {
+                                    "Optional Personal Token (sk-or-v1-...)"
+                                }
+                            )
+                        },
                         visualTransformation = if (showOpenRouterKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showOpenRouterKey = !showOpenRouterKey }) {
@@ -315,15 +324,28 @@ fun ModelSelectionScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
-                        onClick = { onSaveAndTestOpenRouter(openRouterKey, openRouterModel) },
-                        enabled = openRouterKey.isNotBlank(),
+                        onClick = {
+                            if (openRouterKey.isNotBlank()) {
+                                onSaveAndTestOpenRouter(openRouterKey, openRouterModel)
+                            } else if (providerConfig.openRouterApiKey.isNotBlank()) {
+                                onSelectModel(ProviderType.OPENROUTER, openRouterModel)
+                            }
+                        },
+                        enabled = openRouterKey.isNotBlank() || providerConfig.openRouterApiKey.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = NexoraCyan,
                             contentColor = Color(0xFF05131B)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Connect & Activate OpenRouter", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (openRouterKey.isBlank() && providerConfig.openRouterApiKey.isNotBlank()) {
+                                "Activate OpenRouter Model"
+                            } else {
+                                "Connect & Activate OpenRouter"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -496,94 +518,6 @@ fun UsageDashboardScreen(
                     if (!rec.errorMessage.isNullOrBlank()) {
                         Text(rec.errorMessage, color = NexoraErrorRed, style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsScreen(
-    themeMode: ThemeMode,
-    language: AppLanguage,
-    notificationsEnabled: Boolean,
-    onSetTheme: (ThemeMode) -> Unit,
-    onSetLanguage: (AppLanguage) -> Unit,
-    onSetNotifications: (Boolean) -> Unit,
-    onOpenModels: () -> Unit,
-    onBack: () -> Unit
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings", style = MaterialTheme.typography.titleMedium) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                NexoraGlassCard {
-                    Text("Theme Mode", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { m ->
-                            FilterChip(selected = themeMode == m, onClick = { onSetTheme(m) }, label = { Text(m.name) })
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Language (English / বাংলা)", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppLanguage.entries.forEach { l ->
-                            FilterChip(selected = language == l, onClick = { onSetLanguage(l) }, label = { Text(l.displayName) })
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Notifications", style = MaterialTheme.typography.titleMedium)
-                        Switch(checked = notificationsEnabled, onCheckedChange = onSetNotifications)
-                    }
-                }
-            }
-
-            item {
-                NexoraGlassCard(modifier = Modifier.clickable { onOpenModels() }) {
-                    Text("AI Providers & API Adapter Settings", style = MaterialTheme.typography.titleMedium)
-                    Text("Configure Gemini models, OpenAI-compatible endpoints, or OpenRouter keys.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-
-            item {
-                NexoraGlassCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = NexoraCyan)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Security & Privacy", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "• Google Sign-In via Jetpack Credential Manager\n" +
-                            "• Per-user Firestore isolation under /users/{uid}\n" +
-                            "• Firebase App Check attestation for Gemini calls\n" +
-                            "• No hardcoded API keys in client source code",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         }

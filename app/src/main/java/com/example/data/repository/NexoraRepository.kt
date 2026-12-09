@@ -19,6 +19,7 @@ import com.example.data.model.UserProfile
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.example.security.isFirebaseConfigured
+import com.example.update.AppReleaseMetadata
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -1137,6 +1138,74 @@ class NexoraRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    // --- APP VERSION & RELEASE MANAGEMENT ---
+
+    suspend fun isCurrentUserAppAdmin(): Boolean {
+        val cloudDb = db ?: return false
+        val user = auth?.currentUser ?: return false
+        return try {
+            val tokenAdmin = runCatching { user.getIdToken(false).await().claims["admin"] == true }.getOrDefault(false)
+            if (tokenAdmin) return true
+            cloudDb.collection("appAdmins").document(user.uid).get().await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun fetchLatestAppRelease(): Result<AppReleaseMetadata?> {
+        val cloudDb = db ?: return Result.success(null)
+        if (auth?.currentUser == null) return Result.success(null)
+        val path = "appReleases/android_latest"
+        return try {
+            val snap = cloudDb.collection("appReleases").document("android_latest").get().await()
+            if (!snap.exists()) {
+                Result.success(null)
+            } else {
+                Result.success(snap.toObject(AppReleaseMetadata::class.java))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishAppRelease(release: AppReleaseMetadata): Result<Unit> {
+        val cloudDb = db ?: return Result.failure(
+            IllegalStateException("Cloud Firestore is unavailable in Local Mode. Export JSON below to host on an HTTPS update endpoint.")
+        )
+        val path = "appReleases/android_latest"
+        return try {
+            requireUserId()
+            val payload = mapOf(
+                "versionName" to release.versionName.trim().take(40),
+                "versionCode" to release.versionCode.coerceAtLeast(1L),
+                "minimumSupportedVersionCode" to release.minimumSupportedVersionCode.coerceAtLeast(1L),
+                "mandatory" to release.mandatory,
+                "releaseDate" to release.releaseDate.trim().take(40),
+                "description" to release.description.trim().take(1000),
+                "releaseNotes" to release.releaseNotes.take(25),
+                "downloadUrl" to release.downloadUrl.trim().take(500),
+                "sha256" to release.sha256.trim().lowercase().take(128),
+                "fileSizeBytes" to release.fileSizeBytes.coerceAtLeast(0L),
+                "expectedPackageName" to release.expectedPackageName.trim().take(120),
+                "expectedSigningSha256" to release.expectedSigningSha256.trim().lowercase().take(128),
+                "enabled" to release.enabled,
+                "playStoreUrl" to release.playStoreUrl.trim().take(500)
+            )
+            cloudDb.collection("appReleases").document("android_latest").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

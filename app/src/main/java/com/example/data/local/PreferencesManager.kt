@@ -5,6 +5,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
@@ -12,12 +14,14 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.CustomProviderConfig
 import com.example.data.model.ProviderType
 import com.example.data.model.ThemeMode
+import com.example.update.UpdateVerifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.nexoraDataStore: DataStore<Preferences> by preferencesDataStore(name = "nexora_prefs")
 
 private const val OPENROUTER_KEY_PLACEHOLDER = "MY_OPENROUTER_API_KEY"
+private const val CURRENT_PREFS_SCHEMA_VERSION = 2
 
 class PreferencesManager(context: Context) {
     private val dataStore = context.applicationContext.nexoraDataStore
@@ -27,7 +31,13 @@ class PreferencesManager(context: Context) {
         return if (raw.isNotBlank() && raw != OPENROUTER_KEY_PLACEHOLDER) raw else ""
     }
 
+    private fun defaultUpdateMetadataUrl(): String {
+        val raw = runCatching { BuildConfig.UPDATE_METADATA_URL }.getOrDefault("").trim()
+        return if (UpdateVerifier.isValidHttpsUrl(raw)) raw else ""
+    }
+
     private object Keys {
+        val PREFS_SCHEMA_VERSION = intPreferencesKey("prefs_schema_version")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LANGUAGE = stringPreferencesKey("app_language")
         val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
@@ -40,6 +50,26 @@ class PreferencesManager(context: Context) {
         val OPENROUTER_MODEL_ID = stringPreferencesKey("openrouter_model_id")
         val OPENROUTER_VERIFIED = booleanPreferencesKey("openrouter_verified")
         val BUILD_SERVER_URL = stringPreferencesKey("external_build_server_url")
+
+        // Chat & Voice preferences
+        val STREAM_RESPONSES = booleanPreferencesKey("stream_responses")
+        val ENTER_TO_SEND = booleanPreferencesKey("enter_to_send")
+        val SHOW_SUGGESTED_PROMPTS = booleanPreferencesKey("show_suggested_prompts")
+        val VOICE_AUTO_SPEAK = booleanPreferencesKey("voice_auto_speak")
+
+        // Update management preferences
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_METADATA_URL = stringPreferencesKey("update_metadata_url")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    }
+
+    suspend fun migratePreferencesIfNeeded() {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.PREFS_SCHEMA_VERSION] ?: 1
+            if (current < CURRENT_PREFS_SCHEMA_VERSION) {
+                prefs[Keys.PREFS_SCHEMA_VERSION] = CURRENT_PREFS_SCHEMA_VERSION
+            }
+        }
     }
 
     val themeModeFlow: Flow<ThemeMode> = dataStore.data.map { prefs ->
@@ -88,9 +118,22 @@ class PreferencesManager(context: Context) {
             openRouterApiKey = effectiveOpenRouterKey,
             openRouterModelId = prefs[Keys.OPENROUTER_MODEL_ID] ?: "google/gemini-2.5-flash",
             openRouterVerified = effectiveOpenRouterVerified,
+            openRouterManagedBySecret = storedOpenRouterKey.isBlank() && secretFallbackKey.isNotBlank(),
             externalBuildServerUrl = prefs[Keys.BUILD_SERVER_URL] ?: ""
         )
     }
+
+    val streamResponsesFlow: Flow<Boolean> = dataStore.data.map { it[Keys.STREAM_RESPONSES] ?: true }
+    val enterToSendFlow: Flow<Boolean> = dataStore.data.map { it[Keys.ENTER_TO_SEND] ?: true }
+    val showSuggestedPromptsFlow: Flow<Boolean> = dataStore.data.map { it[Keys.SHOW_SUGGESTED_PROMPTS] ?: true }
+    val voiceAutoSpeakFlow: Flow<Boolean> = dataStore.data.map { it[Keys.VOICE_AUTO_SPEAK] ?: false }
+    val autoCheckUpdatesFlow: Flow<Boolean> = dataStore.data.map { it[Keys.AUTO_CHECK_UPDATES] ?: true }
+
+    val updateMetadataUrlFlow: Flow<String> = dataStore.data.map { prefs ->
+        prefs[Keys.UPDATE_METADATA_URL]?.trim()?.takeIf { it.isNotBlank() } ?: defaultUpdateMetadataUrl()
+    }
+
+    val lastUpdateCheckMsFlow: Flow<Long> = dataStore.data.map { it[Keys.LAST_UPDATE_CHECK_MS] ?: 0L }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -126,6 +169,34 @@ class PreferencesManager(context: Context) {
 
     suspend fun saveBuildServerUrl(url: String) {
         dataStore.edit { it[Keys.BUILD_SERVER_URL] = url.trim() }
+    }
+
+    suspend fun setStreamResponses(enabled: Boolean) {
+        dataStore.edit { it[Keys.STREAM_RESPONSES] = enabled }
+    }
+
+    suspend fun setEnterToSend(enabled: Boolean) {
+        dataStore.edit { it[Keys.ENTER_TO_SEND] = enabled }
+    }
+
+    suspend fun setShowSuggestedPrompts(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_SUGGESTED_PROMPTS] = enabled }
+    }
+
+    suspend fun setVoiceAutoSpeak(enabled: Boolean) {
+        dataStore.edit { it[Keys.VOICE_AUTO_SPEAK] = enabled }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun saveUpdateMetadataUrl(url: String) {
+        dataStore.edit { it[Keys.UPDATE_METADATA_URL] = url.trim() }
+    }
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
     }
 
     suspend fun clearSensitiveKeys() {

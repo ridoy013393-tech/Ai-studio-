@@ -178,5 +178,6 @@ data class CustomProviderConfig(
     val openRouterApiKey: String = "",
     val openRouterModelId: String = "google/gemini-2.5-flash",
     val openRouterVerified: Boolean = false,
+    val openRouterManagedBySecret: Boolean = false,
     val externalBuildServerUrl: String = ""
 )

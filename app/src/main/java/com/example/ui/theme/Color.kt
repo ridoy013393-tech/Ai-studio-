@@ -2,11 +2,11 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Nexora AI Obsidian & Neon Prism Palette
-val NexoraObsidian = Color(0xFF090B14)
-val NexoraSurfaceDark = Color(0xFF111524)
-val NexoraSurfaceElevatedDark = Color(0xFF171D33)
-val NexoraSurfaceHighlightDark = Color(0xFF212946)
+// Nexora AI Modern Charcoal & Neon Prism Palette
+val NexoraObsidian = Color(0xFF08090E)
+val NexoraSurfaceDark = Color(0xFF11141D)
+val NexoraSurfaceElevatedDark = Color(0xFF181C28)
+val NexoraSurfaceHighlightDark = Color(0xFF22283A)
 
 val NexoraCyan = Color(0xFF00E5FF)
 val NexoraBlue = Color(0xFF3B82F6)

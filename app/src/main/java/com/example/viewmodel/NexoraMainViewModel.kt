@@ -23,6 +23,9 @@ import com.example.data.model.UiState
 import com.example.data.model.UsageRecord
 import com.example.data.model.UserProfile
 import com.example.data.repository.NexoraRepository
+import com.example.update.AppReleaseMetadata
+import com.example.update.AppUpdateManager
+import com.example.update.UpdateState
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -63,6 +67,7 @@ fun <T> Flow<T>.toUiStateFlow(
         )
 
 class NexoraMainViewModel(
+    appContext: Context,
     val repository: NexoraRepository,
     val preferencesManager: PreferencesManager,
     val aiGateway: AiProviderGateway,
@@ -70,12 +75,41 @@ class NexoraMainViewModel(
     firebaseUser: FirebaseUser?
 ) : ViewModel() {
 
+    val updateManager = AppUpdateManager(
+        context = appContext,
+        preferencesManager = preferencesManager,
+        repository = repository,
+        scope = viewModelScope
+    )
+
+    val updateState: StateFlow<UpdateState> = updateManager.updateState
+    val showUpdateDialog: StateFlow<Boolean> = updateManager.showUpdateDialog
+
+    private val _isAppAdmin = MutableStateFlow(false)
+    val isAppAdmin: StateFlow<Boolean> = _isAppAdmin.asStateFlow()
+
+    private val _adminStatusMessage = MutableStateFlow<String?>(null)
+    val adminStatusMessage: StateFlow<String?> = _adminStatusMessage.asStateFlow()
+
+    private val _publishedRelease = MutableStateFlow<AppReleaseMetadata?>(null)
+    val publishedRelease: StateFlow<AppReleaseMetadata?> = _publishedRelease.asStateFlow()
+
     init {
-        if (firebaseUser != null) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            preferencesManager.migratePreferencesIfNeeded()
+            if (firebaseUser != null) {
                 repository.ensureUserProfile(firebaseUser)
+                _isAppAdmin.value = repository.isCurrentUserAppAdmin()
+            }
+            if (preferencesManager.autoCheckUpdatesFlow.first()) {
+                updateManager.checkForUpdates(manual = false)
             }
         }
+    }
+
+    override fun onCleared() {
+        updateManager.cleanup()
+        super.onCleared()
     }
 
     val themeMode: StateFlow<ThemeMode> = preferencesManager.themeModeFlow
@@ -89,6 +123,27 @@ class NexoraMainViewModel(
 
     val providerConfig: StateFlow<CustomProviderConfig> = preferencesManager.providerConfigFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CustomProviderConfig())
+
+    val streamResponses: StateFlow<Boolean> = preferencesManager.streamResponsesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val enterToSend: StateFlow<Boolean> = preferencesManager.enterToSendFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val showSuggestedPrompts: StateFlow<Boolean> = preferencesManager.showSuggestedPromptsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val voiceAutoSpeak: StateFlow<Boolean> = preferencesManager.voiceAutoSpeakFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val autoCheckUpdates: StateFlow<Boolean> = preferencesManager.autoCheckUpdatesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val updateMetadataUrl: StateFlow<String> = preferencesManager.updateMetadataUrlFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val lastUpdateCheckMs: StateFlow<Long> = preferencesManager.lastUpdateCheckMsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0L)
 
     val userProfile: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId).toUiStateFlow(viewModelScope, TAG)
@@ -141,6 +196,14 @@ class NexoraMainViewModel(
 
     fun selectConversation(id: String?) {
         _activeConversationId.value = id
+        _chatError.value = null
+    }
+
+    fun startFreshChatView() {
+        chatJob?.cancel()
+        _activeConversationId.value = null
+        _streamingReply.value = null
+        _isGeneratingChat.value = false
         _chatError.value = null
     }
 
@@ -217,6 +280,7 @@ class NexoraMainViewModel(
                     "You are NEXORA AI, a senior full-stack software architect and assistant. Use crisp Markdown and code blocks."
                 }
 
+                val shouldStream = streamResponses.value
                 var finalReply = ""
                 var usedModel = activeModelId.value
                 aiGateway.streamPrompt(
@@ -229,7 +293,9 @@ class NexoraMainViewModel(
                 ).collect { chunk ->
                     finalReply = chunk.accumulated
                     usedModel = chunk.modelUsed
-                    _streamingReply.value = finalReply
+                    if (shouldStream) {
+                        _streamingReply.value = finalReply
+                    }
                 }
 
                 if (finalReply.isNotBlank()) {
@@ -284,6 +350,55 @@ class NexoraMainViewModel(
     fun setNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateUserPreferences(currentUserId, notificationsEnabled = enabled)
+        }
+    }
+
+    fun setStreamResponses(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setStreamResponses(enabled) }
+    }
+
+    fun setEnterToSend(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setEnterToSend(enabled) }
+    }
+
+    fun setShowSuggestedPrompts(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setShowSuggestedPrompts(enabled) }
+    }
+
+    fun setVoiceAutoSpeak(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setVoiceAutoSpeak(enabled) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setAutoCheckUpdates(enabled) }
+    }
+
+    fun saveUpdateMetadataUrl(url: String) {
+        viewModelScope.launch { preferencesManager.saveUpdateMetadataUrl(url) }
+    }
+
+    fun checkForUpdatesNow(manual: Boolean = true) {
+        updateManager.checkForUpdates(manual = manual)
+    }
+
+    fun loadAdminReleaseDraft() {
+        viewModelScope.launch {
+            _isAppAdmin.value = repository.isCurrentUserAppAdmin()
+            repository.fetchLatestAppRelease().onSuccess { _publishedRelease.value = it }
+        }
+    }
+
+    fun publishReleaseMetadata(release: AppReleaseMetadata) {
+        viewModelScope.launch {
+            _adminStatusMessage.value = "Publishing release ${release.versionName} (${release.versionCode})..."
+            repository.publishAppRelease(release)
+                .onSuccess {
+                    _publishedRelease.value = release
+                    _adminStatusMessage.value = "Published release v${release.versionName} (${release.versionCode}) to Firestore."
+                }
+                .onFailure { err ->
+                    _adminStatusMessage.value = "Publish failed: ${err.localizedMessage}"
+                }
         }
     }
 
@@ -379,7 +494,7 @@ class NexoraMainViewModel(
                 val repo = NexoraRepository(appContext)
                 val prefs = PreferencesManager(appContext)
                 val gateway = AiProviderGateway(prefs, repo)
-                NexoraMainViewModel(repo, prefs, gateway, userId, firebaseUser)
+                NexoraMainViewModel(appContext, repo, prefs, gateway, userId, firebaseUser)
             }
         }
     }

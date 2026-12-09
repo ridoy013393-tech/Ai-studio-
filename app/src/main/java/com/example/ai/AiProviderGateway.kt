@@ -115,6 +115,7 @@ class AiProviderGateway(
             )
         }
 
+        val isFirebaseReady = isFirebaseInitialized()
         val geminiModels = listOf(
             AiModelDescriptor(
                 id = "gemini-4-hydrogen",
@@ -122,7 +123,8 @@ class AiProviderGateway(
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
                 description = "Default Firebase AI Logic model for chat, coding, vision & structured JSON.",
                 supportsVision = true,
-                verifiedAvailable = true
+                requiresBillingOrKey = !isFirebaseReady,
+                verifiedAvailable = isFirebaseReady
             ),
             AiModelDescriptor(
                 id = "gemini-3.5-flash-lite",
@@ -130,7 +132,8 @@ class AiProviderGateway(
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
                 description = "Ultra-low latency model and automatic transient failover.",
                 supportsVision = true,
-                verifiedAvailable = true
+                requiresBillingOrKey = !isFirebaseReady,
+                verifiedAvailable = isFirebaseReady
             ),
             AiModelDescriptor(
                 id = "gemini-3.8-flash",
@@ -138,7 +141,8 @@ class AiProviderGateway(
                 providerType = ProviderType.FIREBASE_AI_LOGIC,
                 description = "High-speed general multimodal model.",
                 supportsVision = true,
-                verifiedAvailable = true
+                requiresBillingOrKey = !isFirebaseReady,
+                verifiedAvailable = isFirebaseReady
             ),
             AiModelDescriptor(
                 id = "gemini-4-argon",
@@ -147,7 +151,7 @@ class AiProviderGateway(
                 description = "Deep STEM & architecture reasoning model (requires Firebase Blaze plan).",
                 supportsVision = true,
                 requiresBillingOrKey = true,
-                verifiedAvailable = true
+                verifiedAvailable = isFirebaseReady
             ),
             AiModelDescriptor(
                 id = "gemini-nano-banana-2.1",
@@ -157,7 +161,7 @@ class AiProviderGateway(
                 supportsVision = true,
                 supportsImageGen = true,
                 requiresBillingOrKey = true,
-                verifiedAvailable = true
+                verifiedAvailable = isFirebaseReady
             ),
             AiModelDescriptor(
                 id = config.openAiModelId.ifBlank { "gpt-4o-mini" },

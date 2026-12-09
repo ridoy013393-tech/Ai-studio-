@@ -140,6 +140,28 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "query", "summary", "sourceType", "sources", "createdAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Authorized Android release metadata for version management and verified APK updates",
+      "type": "object",
+      "properties": {
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "minimumSupportedVersionCode": { "type": "integer" },
+        "mandatory": { "type": "boolean" },
+        "releaseDate": { "type": "string" },
+        "description": { "type": "string" },
+        "releaseNotes": { "type": "array" },
+        "downloadUrl": { "type": "string" },
+        "sha256": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "expectedPackageName": { "type": "string" },
+        "expectedSigningSha256": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "playStoreUrl": { "type": "string" }
+      },
+      "required": ["versionName", "versionCode", "minimumSupportedVersionCode", "mandatory", "releaseNotes", "downloadUrl", "sha256", "enabled"]
     }
   },
   "firestore": {
@@ -178,6 +200,10 @@
     "/users/{userId}/researchReports/{reportId}": {
       "schema": { "$ref": "#/entities/ResearchReport" },
       "description": "User AI research and document analysis reports"
+    },
+    "/appReleases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Signed release metadata for verified Android app updates"
     }
   }
 }

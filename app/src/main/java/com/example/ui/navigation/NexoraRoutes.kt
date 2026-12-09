@@ -22,5 +22,6 @@ object NexoraRoutes {
     const val MODEL_SELECTION = "model_selection"
     const val USAGE_DASHBOARD = "usage_dashboard"
     const val SETTINGS = "settings"
+    const val UPDATE_ADMIN = "update_admin"
     const val HELP_SUPPORT = "help_support"
 }
