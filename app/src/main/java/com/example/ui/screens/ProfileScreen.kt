@@ -63,7 +63,8 @@ fun ProfileScreen(
     language: AppLanguage,
     onSetTheme: (ThemeMode) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
-    onDeleteAccount: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit
+    onDeleteAccount: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onSignOutCompleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -86,7 +87,10 @@ fun ProfileScreen(
                     onClick = {
                         showDeleteConfirm = false
                         onDeleteAccount(
-                            { actionFeedback = "Account deleted." },
+                            {
+                                actionFeedback = "Account deleted."
+                                onSignOutCompleted()
+                            },
                             { err -> actionFeedback = err }
                         )
                     }
@@ -205,7 +209,7 @@ fun ProfileScreen(
 
                 Button(
                     onClick = {
-                        performSignOut(credentialManager, scope)
+                        performSignOut(credentialManager, scope, onSignOutComplete = onSignOutCompleted)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

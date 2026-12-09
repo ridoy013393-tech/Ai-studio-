@@ -18,7 +18,9 @@ import com.example.data.model.UsageRecord
 import com.example.data.model.UserProfile
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
+import com.example.security.isFirebaseConfigured
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -30,24 +32,95 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
-class NexoraRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
-) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
+private object LocalWorkspaceStore {
+    val profile = MutableStateFlow(
+        UserProfile(
+            id = "local_openrouter_user",
+            userId = "local_openrouter_user",
+            displayName = "OpenRouter Workspace",
+            email = "Local Mode • Add GOOGLE_SERVICES_JSON for Cloud Sync",
+            defaultModelId = "google/gemini-2.5-flash",
+            createdAt = Timestamp.now(),
+            updatedAt = Timestamp.now()
         )
     )
+    val conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    val messagesByConversation = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    val projects = MutableStateFlow<List<Project>>(emptyList())
+    val filesByProject = MutableStateFlow<Map<String, List<ProjectFile>>>(emptyMap())
+    val notifications = MutableStateFlow(
+        listOf(
+            AppNotification(
+                id = "local_welcome",
+                title = "OpenRouter Local Mode Active",
+                body = "Nexora AI launched in Local Mode because google-services.json is not bundled in this APK. Configure your OpenRouter key in Models & OpenRouter to start building.",
+                category = NotificationCategory.SYSTEM.name,
+                read = false,
+                createdAt = Timestamp.now()
+            )
+        )
+    )
+    val usageRecords = MutableStateFlow<List<UsageRecord>>(emptyList())
+    val generatedImages = MutableStateFlow<List<GeneratedImageRecord>>(emptyList())
+    val researchReports = MutableStateFlow<List<ResearchReport>>(emptyList())
+
+    fun clear() {
+        conversations.value = emptyList()
+        messagesByConversation.value = emptyMap()
+        projects.value = emptyList()
+        filesByProject.value = emptyMap()
+        notifications.value = emptyList()
+        usageRecords.value = emptyList()
+        generatedImages.value = emptyList()
+        researchReports.value = emptyList()
+        profile.value = UserProfile(
+            id = "local_openrouter_user",
+            userId = "local_openrouter_user",
+            displayName = "OpenRouter Workspace",
+            email = "Local Mode • OpenRouter Ready",
+            defaultModelId = "google/gemini-2.5-flash",
+            createdAt = Timestamp.now(),
+            updatedAt = Timestamp.now()
+        )
+    }
+}
+
+class NexoraRepository(
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?
+) {
+    constructor(context: Context) : this(
+        db = if (isFirebaseConfigured(context)) {
+            runCatching {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            }.getOrNull()
+        } else {
+            null
+        },
+        auth = if (isFirebaseConfigured(context)) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
+    )
+
+    private fun requireCloudDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Cloud Firestore is unavailable in Local Mode.")
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -58,7 +131,7 @@ class NexoraRepository(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val exceptionToLog = firestoreError ?: (error as? Exception)
-            if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
                 handleFirestoreError(exceptionToLog, op, path)
             }
             throw error
@@ -67,9 +140,10 @@ class NexoraRepository(
     // --- USER PROFILE ---
 
     suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
+        val cloudDb = db ?: return Result.success(Unit)
         val path = "users/${user.uid}"
         return try {
-            val docRef = db.collection("users").document(user.uid)
+            val docRef = cloudDb.collection("users").document(user.uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val safeName = (user.displayName ?: "Nexora Architect").take(80).ifBlank { "Nexora User" }
@@ -91,7 +165,6 @@ class NexoraRepository(
                 ).filterValues { it != null }
                 docRef.set(payload).await()
 
-                // Seed a single real onboarding notification for first-time account creation
                 addNotification(
                     title = "Welcome to Nexora AI",
                     body = "Workspace initialized with Firebase AI Logic & Cloud Sync.",
@@ -107,14 +180,17 @@ class NexoraRepository(
         }
     }
 
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
-        val path = "users/$userId"
-        emitAll(
-            db.collection("users").document(userId)
-                .snapshots()
-                .map { it.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.GET, path)
-        )
+    fun observeUserProfile(userId: String): Flow<UserProfile?> {
+        val cloudDb = db ?: return LocalWorkspaceStore.profile
+        return flow {
+            val path = "users/$userId"
+            emitAll(
+                cloudDb.collection("users").document(userId)
+                    .snapshots()
+                    .map { it.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.GET, path)
+            )
+        }
     }
 
     suspend fun updateUserPreferences(
@@ -125,6 +201,21 @@ class NexoraRepository(
         defaultModelId: String? = null,
         notificationsEnabled: Boolean? = null
     ): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.profile.update { current ->
+                current.copy(
+                    displayName = displayName?.trim()?.take(80)?.takeIf { it.isNotBlank() } ?: current.displayName,
+                    preferredTheme = theme?.name ?: current.preferredTheme,
+                    preferredLanguage = language?.name ?: current.preferredLanguage,
+                    defaultModelId = defaultModelId?.take(80)?.takeIf { it.isNotBlank() } ?: current.defaultModelId,
+                    notificationsEnabled = notificationsEnabled ?: current.notificationsEnabled,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            return Result.success(Unit)
+        }
+
         val path = "users/$userId"
         return try {
             val uid = requireUserId()
@@ -138,7 +229,7 @@ class NexoraRepository(
             defaultModelId?.take(80)?.takeIf { it.isNotBlank() }?.let { updates["defaultModelId"] = it }
             notificationsEnabled?.let { updates["notificationsEnabled"] = it }
 
-            db.collection("users").document(uid).update(updates).await()
+            cloudDb.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -150,28 +241,37 @@ class NexoraRepository(
 
     // --- CONVERSATIONS & MESSAGES ---
 
-    fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
-        val path = "users/$userId/conversations"
-        emitAll(
-            db.collection("users").document(userId).collection("conversations")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeConversations(userId: String): Flow<List<Conversation>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.conversations
+        return flow {
+            val path = "users/$userId/conversations"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("conversations")
+                    .orderBy("updatedAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
-    fun observeMessages(userId: String, conversationId: String): Flow<List<ChatMessage>> = flow {
-        val path = "users/$userId/conversations/$conversationId/messages"
-        emitAll(
-            db.collection("users").document(userId)
-                .collection("conversations").document(conversationId)
-                .collection("messages")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeMessages(userId: String, conversationId: String): Flow<List<ChatMessage>> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            return LocalWorkspaceStore.messagesByConversation.map { it[conversationId].orEmpty() }
+        }
+        return flow {
+            val path = "users/$userId/conversations/$conversationId/messages"
+            emitAll(
+                cloudDb.collection("users").document(userId)
+                    .collection("conversations").document(conversationId)
+                    .collection("messages")
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun createConversation(
@@ -180,10 +280,29 @@ class NexoraRepository(
         providerName: String,
         language: AppLanguage
     ): Result<String> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val id = "conv_${UUID.randomUUID()}"
+            val now = Timestamp.now()
+            val conv = Conversation(
+                id = id,
+                title = title.trim().take(120).ifBlank { "New Conversation" },
+                modelId = modelId.take(80).ifBlank { "google/gemini-2.5-flash" },
+                providerName = providerName.take(60).ifBlank { "OpenRouter API" },
+                language = language.name,
+                lastMessagePreview = "",
+                messageCount = 0L,
+                createdAt = now,
+                updatedAt = now
+            )
+            LocalWorkspaceStore.conversations.update { listOf(conv) + it }
+            return Result.success(id)
+        }
+
         var path = "users/unknown/conversations"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("conversations").document()
+            val docRef = cloudDb.collection("users").document(uid).collection("conversations").document()
             path = docRef.path
             val payload = mapOf(
                 "title" to title.trim().take(120).ifBlank { "New Conversation" },
@@ -206,12 +325,24 @@ class NexoraRepository(
     }
 
     suspend fun renameConversation(conversationId: String, newTitle: String): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val safeTitle = newTitle.trim().take(120)
+            if (safeTitle.isBlank()) return Result.failure(IllegalArgumentException("Title cannot be blank"))
+            LocalWorkspaceStore.conversations.update { list ->
+                list.map {
+                    if (it.id == conversationId) it.copy(title = safeTitle, updatedAt = Timestamp.now()) else it
+                }
+            }
+            return Result.success(Unit)
+        }
+
         var path = "conversations/$conversationId"
         return try {
             val uid = requireUserId()
             val safeTitle = newTitle.trim().take(120)
             require(safeTitle.isNotBlank()) { "Title cannot be blank" }
-            val docRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
+            val docRef = cloudDb.collection("users").document(uid).collection("conversations").document(conversationId)
             path = docRef.path
             docRef.update(
                 mapOf(
@@ -229,13 +360,20 @@ class NexoraRepository(
     }
 
     suspend fun deleteConversation(conversationId: String): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.conversations.update { list -> list.filterNot { it.id == conversationId } }
+            LocalWorkspaceStore.messagesByConversation.update { it - conversationId }
+            return Result.success(Unit)
+        }
+
         var path = "conversations/$conversationId"
         return try {
             val uid = requireUserId()
-            val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
+            val convRef = cloudDb.collection("users").document(uid).collection("conversations").document(conversationId)
             path = convRef.path
             val msgs = convRef.collection("messages").get().await()
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             msgs.documents.forEach { batch.delete(it.reference) }
             batch.delete(convRef)
             batch.commit().await()
@@ -256,10 +394,45 @@ class NexoraRepository(
         attachmentName: String? = null,
         attachmentMime: String? = null
     ): Result<String> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val safeContent = content.take(30000).ifBlank { "(empty)" }
+            val estTokens = (safeContent.length / 4L).coerceAtLeast(1L)
+            val msgId = "msg_${UUID.randomUUID()}"
+            val msg = ChatMessage(
+                id = msgId,
+                role = role,
+                content = safeContent,
+                modelId = modelId?.take(80),
+                attachmentName = attachmentName?.take(200),
+                attachmentMime = attachmentMime?.take(100),
+                estimatedTokens = estTokens,
+                createdAt = Timestamp.now()
+            )
+            LocalWorkspaceStore.messagesByConversation.update { map ->
+                map + (conversationId to (map[conversationId].orEmpty() + msg))
+            }
+            LocalWorkspaceStore.conversations.update { list ->
+                val updated = list.map {
+                    if (it.id == conversationId) {
+                        it.copy(
+                            lastMessagePreview = safeContent.replace('\n', ' ').take(280),
+                            messageCount = it.messageCount + 1L,
+                            updatedAt = Timestamp.now()
+                        )
+                    } else {
+                        it
+                    }
+                }
+                updated.sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            }
+            return Result.success(msgId)
+        }
+
         var path = "conversations/$conversationId/messages"
         return try {
             val uid = requireUserId()
-            val convRef = db.collection("users").document(uid).collection("conversations").document(conversationId)
+            val convRef = cloudDb.collection("users").document(uid).collection("conversations").document(conversationId)
             val msgRef = convRef.collection("messages").document()
             path = msgRef.path
 
@@ -281,7 +454,7 @@ class NexoraRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             batch.set(msgRef, msgPayload)
             batch.update(convRef, convUpdates)
             batch.commit().await()
@@ -296,35 +469,50 @@ class NexoraRepository(
 
     // --- PROJECTS & FILES ---
 
-    fun observeProjects(userId: String): Flow<List<Project>> = flow {
-        val path = "users/$userId/projects"
-        emitAll(
-            db.collection("users").document(userId).collection("projects")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(Project::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeProjects(userId: String): Flow<List<Project>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.projects
+        return flow {
+            val path = "users/$userId/projects"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("projects")
+                    .orderBy("updatedAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(Project::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
-    fun observeProjectFiles(userId: String, projectId: String): Flow<List<ProjectFile>> = flow {
-        val path = "users/$userId/projects/$projectId/files"
-        emitAll(
-            db.collection("users").document(userId)
-                .collection("projects").document(projectId)
-                .collection("files")
-                .orderBy("path", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(ProjectFile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeProjectFiles(userId: String, projectId: String): Flow<List<ProjectFile>> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            return LocalWorkspaceStore.filesByProject.map { map ->
+                map[projectId].orEmpty().sortedBy { it.path }
+            }
+        }
+        return flow {
+            val path = "users/$userId/projects/$projectId/files"
+            emitAll(
+                cloudDb.collection("users").document(userId)
+                    .collection("projects").document(projectId)
+                    .collection("files")
+                    .orderBy("path", Query.Direction.ASCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(ProjectFile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun getProjectFilesOnce(projectId: String): Result<List<ProjectFile>> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            return Result.success(LocalWorkspaceStore.filesByProject.value[projectId].orEmpty().sortedBy { it.path })
+        }
         var path = "projects/$projectId/files"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("projects").document(projectId).collection("files")
+            val ref = cloudDb.collection("users").document(uid).collection("projects").document(projectId).collection("files")
             path = ref.path
             val snap = ref.orderBy("path", Query.Direction.ASCENDING).get().await()
             Result.success(snap.toObjects(ProjectFile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
@@ -344,10 +532,43 @@ class NexoraRepository(
         readmeContent: String? = null,
         files: List<Triple<String, String, String>> // path, language, content
     ): Result<String> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val projId = "proj_${UUID.randomUUID()}"
+            val now = Timestamp.now()
+            val proj = Project(
+                id = projId,
+                name = name.trim().take(100).ifBlank { "Nexora Project" },
+                description = description.trim().take(500),
+                projectType = projectType.name,
+                framework = framework.trim().take(60).ifBlank { "Kotlin" },
+                status = ProjectStatus.ACTIVE.name,
+                fileCount = files.size.toLong(),
+                readmeContent = readmeContent?.take(15000),
+                createdAt = now,
+                updatedAt = now
+            )
+            val projFiles = files.map { (filePath, lang, content) ->
+                val safeContent = content.take(60000)
+                ProjectFile(
+                    id = "file_${UUID.randomUUID()}",
+                    path = filePath.trim().take(240).ifBlank { "file.txt" },
+                    language = lang.trim().take(40).ifBlank { "plaintext" },
+                    content = safeContent,
+                    sizeBytes = safeContent.toByteArray(Charsets.UTF_8).size.toLong(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            }
+            LocalWorkspaceStore.filesByProject.update { it + (projId to projFiles) }
+            LocalWorkspaceStore.projects.update { listOf(proj) + it }
+            return Result.success(projId)
+        }
+
         var path = "users/unknown/projects"
         return try {
             val uid = requireUserId()
-            val projRef = db.collection("users").document(uid).collection("projects").document()
+            val projRef = cloudDb.collection("users").document(uid).collection("projects").document()
             path = projRef.path
 
             val safeName = name.trim().take(100).ifBlank { "Nexora Project" }
@@ -366,7 +587,7 @@ class NexoraRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             batch.set(projRef, projPayload)
             files.forEach { (filePath, lang, content) ->
                 val fRef = projRef.collection("files").document()
@@ -400,10 +621,40 @@ class NexoraRepository(
         language: String,
         content: String
     ): Result<String> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val safeContent = content.take(60000)
+            val safePath = filePath.trim().take(240).ifBlank { "untitled.txt" }
+            val safeLang = language.trim().take(40).ifBlank { "plaintext" }
+            val bytes = safeContent.toByteArray(Charsets.UTF_8).size.toLong()
+            val fileId = existingFileId?.takeIf { it.isNotBlank() } ?: "file_${UUID.randomUUID()}"
+            val now = Timestamp.now()
+
+            LocalWorkspaceStore.filesByProject.update { map ->
+                val existingList = map[projectId].orEmpty()
+                val updatedList = if (existingFileId.isNullOrBlank()) {
+                    existingList + ProjectFile(fileId, safePath, safeLang, safeContent, bytes, now, now)
+                } else {
+                    existingList.map {
+                        if (it.id == existingFileId) it.copy(path = safePath, language = safeLang, content = safeContent, sizeBytes = bytes, updatedAt = now)
+                        else it
+                    }
+                }
+                map + (projectId to updatedList)
+            }
+            LocalWorkspaceStore.projects.update { list ->
+                val newCount = LocalWorkspaceStore.filesByProject.value[projectId].orEmpty().size.toLong()
+                list.map {
+                    if (it.id == projectId) it.copy(fileCount = newCount, updatedAt = now) else it
+                }
+            }
+            return Result.success(fileId)
+        }
+
         var path = "projects/$projectId/files"
         return try {
             val uid = requireUserId()
-            val projRef = db.collection("users").document(uid).collection("projects").document(projectId)
+            val projRef = cloudDb.collection("users").document(uid).collection("projects").document(projectId)
             val safeContent = content.take(60000)
             val safePath = filePath.trim().take(240).ifBlank { "untitled.txt" }
             val safeLang = language.trim().take(40).ifBlank { "plaintext" }
@@ -412,7 +663,7 @@ class NexoraRepository(
             if (existingFileId.isNullOrBlank()) {
                 val fileRef = projRef.collection("files").document()
                 path = fileRef.path
-                val batch = db.batch()
+                val batch = cloudDb.batch()
                 batch.set(
                     fileRef,
                     mapOf(
@@ -436,7 +687,7 @@ class NexoraRepository(
             } else {
                 val fileRef = projRef.collection("files").document(existingFileId)
                 path = fileRef.path
-                val batch = db.batch()
+                val batch = cloudDb.batch()
                 batch.update(
                     fileRef,
                     mapOf(
@@ -460,13 +711,25 @@ class NexoraRepository(
     }
 
     suspend fun deleteProjectFile(projectId: String, fileId: String): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.filesByProject.update { map ->
+                map + (projectId to map[projectId].orEmpty().filterNot { it.id == fileId })
+            }
+            LocalWorkspaceStore.projects.update { list ->
+                val newCount = LocalWorkspaceStore.filesByProject.value[projectId].orEmpty().size.toLong()
+                list.map { if (it.id == projectId) it.copy(fileCount = newCount, updatedAt = Timestamp.now()) else it }
+            }
+            return Result.success(Unit)
+        }
+
         var path = "projects/$projectId/files/$fileId"
         return try {
             val uid = requireUserId()
-            val projRef = db.collection("users").document(uid).collection("projects").document(projectId)
+            val projRef = cloudDb.collection("users").document(uid).collection("projects").document(projectId)
             val fileRef = projRef.collection("files").document(fileId)
             path = fileRef.path
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             batch.delete(fileRef)
             batch.update(
                 projRef,
@@ -486,13 +749,20 @@ class NexoraRepository(
     }
 
     suspend fun deleteProject(projectId: String): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.projects.update { list -> list.filterNot { it.id == projectId } }
+            LocalWorkspaceStore.filesByProject.update { it - projectId }
+            return Result.success(Unit)
+        }
+
         var path = "projects/$projectId"
         return try {
             val uid = requireUserId()
-            val projRef = db.collection("users").document(uid).collection("projects").document(projectId)
+            val projRef = cloudDb.collection("users").document(uid).collection("projects").document(projectId)
             path = projRef.path
             val files = projRef.collection("files").get().await()
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             files.documents.forEach { batch.delete(it.reference) }
             batch.delete(projRef)
             batch.commit().await()
@@ -507,15 +777,18 @@ class NexoraRepository(
 
     // --- NOTIFICATIONS ---
 
-    fun observeNotifications(userId: String): Flow<List<AppNotification>> = flow {
-        val path = "users/$userId/notifications"
-        emitAll(
-            db.collection("users").document(userId).collection("notifications")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeNotifications(userId: String): Flow<List<AppNotification>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.notifications
+        return flow {
+            val path = "users/$userId/notifications"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("notifications")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun addNotification(
@@ -523,10 +796,24 @@ class NexoraRepository(
         body: String,
         category: NotificationCategory
     ): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val item = AppNotification(
+                id = "notif_${UUID.randomUUID()}",
+                title = title.take(120).ifBlank { "Notice" },
+                body = body.take(500).ifBlank { "Update recorded." },
+                category = category.name,
+                read = false,
+                createdAt = Timestamp.now()
+            )
+            LocalWorkspaceStore.notifications.update { listOf(item) + it }
+            return Result.success(Unit)
+        }
+
         var path = "users/unknown/notifications"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("notifications").document()
+            val docRef = cloudDb.collection("users").document(uid).collection("notifications").document()
             path = docRef.path
             docRef.set(
                 mapOf(
@@ -547,10 +834,18 @@ class NexoraRepository(
     }
 
     suspend fun markNotificationRead(notificationId: String, read: Boolean): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.notifications.update { list ->
+                list.map { if (it.id == notificationId) it.copy(read = read) else it }
+            }
+            return Result.success(Unit)
+        }
+
         var path = "notifications/$notificationId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("notifications").document(notificationId)
+            val ref = cloudDb.collection("users").document(uid).collection("notifications").document(notificationId)
             path = ref.path
             ref.update(mapOf("read" to read)).await()
             Result.success(Unit)
@@ -563,10 +858,16 @@ class NexoraRepository(
     }
 
     suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.notifications.update { list -> list.filterNot { it.id == notificationId } }
+            return Result.success(Unit)
+        }
+
         var path = "notifications/$notificationId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("notifications").document(notificationId)
+            val ref = cloudDb.collection("users").document(uid).collection("notifications").document(notificationId)
             path = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -580,16 +881,19 @@ class NexoraRepository(
 
     // --- USAGE RECORDS ---
 
-    fun observeUsageRecords(userId: String): Flow<List<UsageRecord>> = flow {
-        val path = "users/$userId/usageRecords"
-        emitAll(
-            db.collection("users").document(userId).collection("usageRecords")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(100)
-                .snapshots()
-                .map { snap -> snap.toObjects(UsageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeUsageRecords(userId: String): Flow<List<UsageRecord>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.usageRecords
+        return flow {
+            val path = "users/$userId/usageRecords"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("usageRecords")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(100)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(UsageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun recordUsage(
@@ -602,10 +906,38 @@ class NexoraRepository(
         errorMessage: String? = null,
         latencyMs: Long = 0L
     ): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val safeIn = estimatedInputTokens.coerceAtLeast(0L)
+            val safeOut = estimatedOutputTokens.coerceAtLeast(0L)
+            val rec = UsageRecord(
+                id = "usage_${UUID.randomUUID()}",
+                module = module.take(60),
+                provider = provider.take(60),
+                modelId = modelId.take(80),
+                estimatedInputTokens = safeIn,
+                estimatedOutputTokens = safeOut,
+                success = success,
+                errorMessage = errorMessage?.take(300),
+                latencyMs = latencyMs.coerceAtLeast(0L),
+                createdAt = Timestamp.now()
+            )
+            LocalWorkspaceStore.usageRecords.update { (listOf(rec) + it).take(100) }
+            LocalWorkspaceStore.profile.update { current ->
+                current.copy(
+                    totalRequests = current.totalRequests + 1L,
+                    totalEstimatedTokens = current.totalEstimatedTokens + safeIn + safeOut,
+                    totalErrors = current.totalErrors + if (success) 0L else 1L,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            return Result.success(Unit)
+        }
+
         var path = "users/unknown/usageRecords"
         return try {
-            val uid = auth.currentUser?.uid ?: return Result.success(Unit)
-            val userRef = db.collection("users").document(uid)
+            val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
+            val userRef = cloudDb.collection("users").document(uid)
             val recRef = userRef.collection("usageRecords").document()
             path = recRef.path
             val payload = mapOf(
@@ -620,7 +952,7 @@ class NexoraRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            val batch = db.batch()
+            val batch = cloudDb.batch()
             batch.set(recRef, payload)
             batch.update(
                 userRef,
@@ -643,15 +975,18 @@ class NexoraRepository(
 
     // --- GENERATED IMAGES & RESEARCH REPORTS ---
 
-    fun observeGeneratedImages(userId: String): Flow<List<GeneratedImageRecord>> = flow {
-        val path = "users/$userId/generatedImages"
-        emitAll(
-            db.collection("users").document(userId).collection("generatedImages")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(GeneratedImageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeGeneratedImages(userId: String): Flow<List<GeneratedImageRecord>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.generatedImages
+        return flow {
+            val path = "users/$userId/generatedImages"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("generatedImages")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(GeneratedImageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun saveGeneratedImageRecord(
@@ -661,10 +996,25 @@ class NexoraRepository(
         modelId: String,
         localFileName: String?
     ): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val item = GeneratedImageRecord(
+                id = "img_${UUID.randomUUID()}",
+                prompt = prompt.take(1000).ifBlank { "Image" },
+                style = style.take(60),
+                aspectRatio = aspectRatio.take(20),
+                modelId = modelId.take(80),
+                localFileName = localFileName?.take(200),
+                createdAt = Timestamp.now()
+            )
+            LocalWorkspaceStore.generatedImages.update { listOf(item) + it }
+            return Result.success(Unit)
+        }
+
         var path = "users/unknown/generatedImages"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("generatedImages").document()
+            val ref = cloudDb.collection("users").document(uid).collection("generatedImages").document()
             path = ref.path
             ref.set(
                 mapOf(
@@ -685,15 +1035,18 @@ class NexoraRepository(
         }
     }
 
-    fun observeResearchReports(userId: String): Flow<List<ResearchReport>> = flow {
-        val path = "users/$userId/researchReports"
-        emitAll(
-            db.collection("users").document(userId).collection("researchReports")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snap -> snap.toObjects(ResearchReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-                .logAndRethrow(userId, OperationType.LIST, path)
-        )
+    fun observeResearchReports(userId: String): Flow<List<ResearchReport>> {
+        val cloudDb = db ?: return LocalWorkspaceStore.researchReports
+        return flow {
+            val path = "users/$userId/researchReports"
+            emitAll(
+                cloudDb.collection("users").document(userId).collection("researchReports")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snap -> snap.toObjects(ResearchReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .logAndRethrow(userId, OperationType.LIST, path)
+            )
+        }
     }
 
     suspend fun saveResearchReport(
@@ -703,10 +1056,25 @@ class NexoraRepository(
         sourceType: String,
         sources: List<String>
     ): Result<Unit> {
+        val cloudDb = db
+        if (cloudDb == null) {
+            val item = ResearchReport(
+                id = "rep_${UUID.randomUUID()}",
+                title = title.take(160).ifBlank { "Research Report" },
+                query = query.take(500).ifBlank { "Query" },
+                summary = summary.take(30000).ifBlank { "No content" },
+                sourceType = sourceType,
+                sources = sources.take(20),
+                createdAt = Timestamp.now()
+            )
+            LocalWorkspaceStore.researchReports.update { listOf(item) + it }
+            return Result.success(Unit)
+        }
+
         var path = "users/unknown/researchReports"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("researchReports").document()
+            val ref = cloudDb.collection("users").document(uid).collection("researchReports").document()
             path = ref.path
             ref.set(
                 mapOf(
@@ -728,15 +1096,20 @@ class NexoraRepository(
     }
 
     suspend fun deleteUserAccountAndData(): Result<Unit> {
-        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cloudDb = db
+        if (cloudDb == null) {
+            LocalWorkspaceStore.clear()
+            return Result.success(Unit)
+        }
+        val user = auth?.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
         val uid = user.uid
         return try {
-            val userDoc = db.collection("users").document(uid)
+            val userDoc = cloudDb.collection("users").document(uid)
             val subCollections = listOf("notifications", "usageRecords", "generatedImages", "researchReports")
             subCollections.forEach { col ->
                 val docs = userDoc.collection(col).get().await()
                 docs.documents.chunked(400).forEach { chunk ->
-                    val b = db.batch()
+                    val b = cloudDb.batch()
                     chunk.forEach { b.delete(it.reference) }
                     b.commit().await()
                 }
@@ -744,7 +1117,7 @@ class NexoraRepository(
             val convs = userDoc.collection("conversations").get().await()
             convs.documents.forEach { conv ->
                 val msgs = conv.reference.collection("messages").get().await()
-                val b = db.batch()
+                val b = cloudDb.batch()
                 msgs.documents.forEach { b.delete(it.reference) }
                 b.delete(conv.reference)
                 b.commit().await()
@@ -752,7 +1125,7 @@ class NexoraRepository(
             val projs = userDoc.collection("projects").get().await()
             projs.documents.forEach { proj ->
                 val files = proj.reference.collection("files").get().await()
-                val b = db.batch()
+                val b = cloudDb.batch()
                 files.documents.forEach { b.delete(it.reference) }
                 b.delete(proj.reference)
                 b.commit().await()

@@ -173,12 +173,23 @@ class AiProviderGateway(
         return openRouterModels + geminiModels
     }
 
+    private fun isFirebaseInitialized(): Boolean =
+        runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
+
+    private fun requireFirebaseAi() = if (isFirebaseInitialized()) {
+        Firebase.ai
+    } else {
+        throw IllegalStateException(
+            "Firebase AI Logic requires google-services.json. Please select OpenRouter in Models & OpenRouter."
+        )
+    }
+
     private fun createGeminiModel(
         modelName: String,
         level: ThinkingLevel,
         systemInstructionText: String? = null
     ): GenerativeModel {
-        return Firebase.ai.generativeModel(
+        return requireFirebaseAi().generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig {
@@ -398,11 +409,25 @@ class AiProviderGateway(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isFirebaseInitialized()) {
+                    repository.recordUsage(
+                        module = module,
+                        provider = ProviderType.OPENROUTER.label,
+                        modelId = orModel,
+                        estimatedInputTokens = estIn,
+                        estimatedOutputTokens = 0L,
+                        success = false,
+                        errorMessage = e.localizedMessage,
+                        latencyMs = System.currentTimeMillis() - startMs
+                    )
+                    throw e
+                }
                 Log.w(TAG, "OpenRouter structured JSON failed ($orModel), falling back to Gemini AI Logic", e)
             }
         }
 
-        fun buildJsonModel(name: String, level: ThinkingLevel) = Firebase.ai.generativeModel(
+        val firebaseAi = requireFirebaseAi()
+        fun buildJsonModel(name: String, level: ThinkingLevel) = firebaseAi.generativeModel(
             modelName = name,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
@@ -473,7 +498,7 @@ class AiProviderGateway(
                 .setImageSize(ImageSize.SIZE_1K)
                 .build()
         }
-        val model = Firebase.ai.generativeModel(
+        val model = requireFirebaseAi().generativeModel(
             modelName = modelName,
             generationConfig = config
         )

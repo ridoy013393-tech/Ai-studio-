@@ -97,6 +97,7 @@ import com.example.data.model.UserProfile
 import com.example.localization.AppStrings
 import com.example.localization.NexoraStrings
 import com.example.security.configureAppCheck
+import com.example.security.isFirebaseConfigured
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.NexoraLogoMark
 import com.example.ui.navigation.NexoraRoutes
@@ -153,25 +154,65 @@ private data class DrawerMenuItem(
 
 @Composable
 fun NexoraRootApp() {
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val isFirebaseReady = remember { isFirebaseConfigured(context) }
+    var currentUser by remember {
+        mutableStateOf(
+            if (isFirebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+        )
+    }
+    var localOpenRouterSession by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(isFirebaseReady) {
+        if (!isFirebaseReady) {
+            onDispose {}
+        } else {
+            val firebaseAuth = runCatching { Firebase.auth }.getOrNull()
+            if (firebaseAuth == null) {
+                onDispose {}
+            } else {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                firebaseAuth.addAuthStateListener(listener)
+                onDispose { firebaseAuth.removeAuthStateListener(listener) }
+            }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        NexoraTheme {
-            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    when {
+        user != null -> {
+            val uid = user.uid
+            key(uid) {
+                NexoraAuthenticatedShell(
+                    currentUserId = uid,
+                    firebaseUser = user,
+                    onSignOutCompleted = { currentUser = null }
+                )
+            }
         }
-    } else {
-        val uid = user.uid
-        key(uid) {
-            NexoraAuthenticatedShell(currentUserId = uid, firebaseUser = user)
+        localOpenRouterSession && !isFirebaseReady -> {
+            key("local_openrouter_user") {
+                NexoraAuthenticatedShell(
+                    currentUserId = "local_openrouter_user",
+                    firebaseUser = null,
+                    onSignOutCompleted = { localOpenRouterSession = false }
+                )
+            }
+        }
+        else -> {
+            NexoraTheme {
+                AuthScreen(
+                    isFirebaseReady = isFirebaseReady,
+                    onAuthSuccess = {
+                        currentUser = if (isFirebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+                    },
+                    onContinueLocalOpenRouter = {
+                        localOpenRouterSession = true
+                    }
+                )
+            }
         }
     }
 }
@@ -180,7 +221,8 @@ fun NexoraRootApp() {
 @Composable
 private fun NexoraAuthenticatedShell(
     currentUserId: String,
-    firebaseUser: FirebaseUser
+    firebaseUser: FirebaseUser?,
+    onSignOutCompleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -419,7 +461,8 @@ private fun NexoraAuthenticatedShell(
                                         language = language,
                                         onSetTheme = mainVm::setThemeMode,
                                         onSetLanguage = mainVm::setLanguage,
-                                        onDeleteAccount = { ok, err -> mainVm.deleteAccount(ok, err) }
+                                        onDeleteAccount = { ok, err -> mainVm.deleteAccount(ok, err) },
+                                        onSignOutCompleted = onSignOutCompleted
                                     )
                                 }
 
